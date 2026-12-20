@@ -17,7 +17,7 @@ main{max-width:720px;margin:0 auto;padding:14px}
 h2,h3{margin:0 0 8px}h3{font-size:17px;margin-top:16px}.card h3{margin-top:0}
 .mu{color:var(--mu);font-size:14px}.bad{color:var(--bad)}.am{color:var(--am);font-weight:600}
 label{display:block;font-size:14px;color:var(--mu);margin:10px 0 3px}
-input,textarea{width:100%;padding:10px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
+input,textarea,select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
 button{padding:10px 14px;border-radius:6px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:inherit;cursor:pointer}
 button.pr{background:var(--pr);color:#fff;border-color:var(--pr);font-weight:600}
 button.bad{color:var(--bad)}button:disabled{opacity:.5}
@@ -90,16 +90,18 @@ async function adminHome(){
  cur={};top('Albérleteim');
  const s=await getDocs(collection(db,'properties'));
  const ps=await Promise.all(s.docs.map(async d=>{const r=await getDocs(col(d.id,'readings'));return{id:d.id,...d.data(),last:r.docs.map(x=>x.id).sort().at(-1)}}));
- show((ps.length?ps.map(p=>`<div class="card" data-a="openp" data-id="${p.id}"><b>${esc(p.name)}</b><div class="mu">${esc(p.tenant||'nincs albérlő megadva')}</div><div>${ft(total(p))} / hó</div><div class="mu">Utolsó óraállás: ${p.last||'még nincs'}</div></div>`).join(''):'<p class="mu">Még nincs albérlet. Vedd fel az elsőt.</p>')+'<button class="pr" data-a="newp">+ Új albérlet</button>');
+ const held=ps.filter(p=>p.deposit?.status==='paid').reduce((s,p)=>s+(p.deposit.amount||0),0);
+ show((held?`<div class="card"><b>Kézben lévő kaució összesen:</b> ${ft(held)}</div>`:'')+(ps.length?ps.map(p=>`<div class="card" data-a="openp" data-id="${p.id}"><b>${esc(p.name)}</b><div class="mu">${esc(p.tenant||'nincs albérlő megadva')}</div><div>${ft(total(p))} / hó</div><div class="mu">Utolsó óraállás: ${p.last||'még nincs'}</div>${p.deposit?.status==='paid'?`<div class="mu">Kaució: ${ft(p.deposit.amount)}</div>`:''}</div>`).join(''):'<p class="mu">Még nincs albérlet. Vedd fel az elsőt.</p>')+'<button class="pr" data-a="newp">+ Új albérlet</button>');
 }
 act.openp=d=>propView(d.id);
 act.newp=async()=>{const r=await addDoc(collection(db,'properties'),{name:'Új albérlet',address:'',tenant:'',rent:0,fixed:[],meters:[{n:'Villany',u:'kWh'},{n:'Víz',u:'m³'},{n:'Gáz',u:'m³'}],inviteCode:rand()});propView(r.id,'set')};
 
-const costCard=p=>`<div class="card"><h3>Havi költségek</h3><div class="li"><span>Bérleti díj</span><span>${ft(p.rent)}</span></div>${(p.fixed||[]).map(x=>`<div class="li"><span>${esc(x.n)}</span><span>${ft(x.a)}</span></div>`).join('')}<div class="tot"><span>Összesen</span><span>${ft(total(p))}</span></div></div>`;
+const dep=p=>{const d=p.deposit;if(!d||!d.status)return'';return`<div class="li mu" style="margin-top:8px"><span>Kaució (${d.status==='paid'?'befizetve'+(d.paid?': '+d.paid:''):'visszafizetve'+(d.returned?': '+d.returned:'')})</span><span>${ft(d.amount)}</span></div>`};
+const costCard=p=>`<div class="card"><h3>Havi költségek</h3><div class="li"><span>Bérleti díj</span><span>${ft(p.rent)}</span></div>${(p.fixed||[]).map(x=>`<div class="li"><span>${esc(x.n)}</span><span>${ft(x.a)}</span></div>`).join('')}<div class="tot"><span>Összesen</span><span>${ft(total(p))}</span></div>${dep(p)}</div>`;
 const invList=(inv,adm)=>'<h3>Számlák</h3>'+(inv.length?inv.map(i=>`<div class="card"><b>${esc(i.title)}</b> <span class="mu">${esc(i.month)}</span>${i.amount?`<div>${ft(i.amount)}</div>`:''}<div class="row">${i.hasFile?`<button data-a="view" data-id="${i.id}" data-t="${esc(i.title)}">Megnyitás</button>`:'<span></span>'}${adm?`<button class="bad" data-a="delinv" data-id="${i.id}">Törlés</button>`:''}</div></div>`).join(''):'<p class="mu">Még nincs feltöltött számla.</p>');
 const readForm=p=>`<div class="card"><h3>Óraállás beküldése</h3><label>Hónap</label><input id="rm" type="month" value="${month()}">${(p.meters||[]).map((m,i)=>`<label>${esc(m.n)} (${esc(m.u)})</label><input id="r${i}" type="number" step="any" inputmode="decimal">`).join('')}<label>Megjegyzés (nem kötelező)</label><input id="rn"><p id="er" class="bad"></p><button class="pr" data-a="saveread">Beküldés</button></div>`;
-function readTable(p,rds){const a=[...rds].sort((x,y)=>x.month.localeCompare(y.month)),ms=p.meters||[];
- const rows=a.map((r,i)=>`<tr><td>${esc(r.month)}</td>${ms.map(m=>{const x=r.values?.[m.n],pv=a.slice(0,i).reverse().find(q=>q.values?.[m.n]!=null)?.values[m.n];return`<td>${x??'–'}${x!=null&&pv!=null?` <small>(+${+(x-pv).toFixed(2)})</small>`:''}</td>`}).join('')}<td>${esc(r.note||'')}</td></tr>`).reverse().join('');
+function readTable(p,rds){const a=[...rds].sort((x,y)=>x.month.localeCompare(y.month)),ms=p.meters||[],all=p.baseline?[p.baseline,...a]:a,off=p.baseline?1:0;
+ const rows=a.map((r,i)=>`<tr><td>${esc(r.month)}</td>${ms.map(m=>{const x=r.values?.[m.n],pv=all.slice(0,i+off).reverse().find(q=>q.values?.[m.n]!=null)?.values[m.n];return`<td>${x??'–'}${x!=null&&pv!=null?` <small>(+${+(x-pv).toFixed(2)})</small>`:''}</td>`}).join('')}<td>${esc(r.note||'')}</td></tr>`).reverse().join('');
  return`<h3>Óraállások</h3><div class="card" style="overflow-x:auto">${a.length?`<table><tr><th>Hónap</th>${ms.map(m=>`<th>${esc(m.n)}</th>`).join('')}<th>Megj.</th></tr>${rows}</table>`:'<p class="mu">Még nincs óraállás.</p>'}</div>`}
 act.saveread=async()=>{const values={};cur.p.meters.forEach((m,i)=>{const x=v('r'+i);if(x!=='')values[m.n]=Number(x)});
  if(!Object.keys(values).length||!v('rm'))return $('#er').textContent='Add meg a hónapot és legalább egy óraállást.';
@@ -113,7 +115,7 @@ async function fileData(f){
  c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
  let q=.75,d=c.toDataURL('image/jpeg',q);while(d.length>900e3&&q>.3){q-=.1;d=c.toDataURL('image/jpeg',q)}
  if(d.length>900e3)throw Error('A kép túl nagy.');return d}
-act.view=async d=>{const s=await getDoc(doc(db,'properties',cur.pid,'invoiceFiles',d.id));if(!s.exists())return alert('Ehhez nincs fájl.');
+act.view=async d=>{const s=await getDoc(doc(db,'properties',cur.pid,d.arc?'archiveFiles':'invoiceFiles',d.id));if(!s.exists())return alert('Ehhez nincs fájl.');
  const bl=await(await fetch(s.data().data)).blob(),u=URL.createObjectURL(bl),pdf=bl.type==='application/pdf',m=document.createElement('div');m.className='modal';
  m.innerHTML=`<div class="mbox"><div class="row"><b>${esc(d.t)}</b><button data-a="close">Bezár</button></div>${pdf?'':`<img src="${u}" alt="">`}<a class="btn" href="${u}" target="_blank" download="${esc(d.t)}.${pdf?'pdf':'jpg'}">${pdf?'PDF megnyitása':'Letöltés'}</a></div>`;document.body.append(m)};
 act.close=(d,b)=>b.closest('.modal').remove();
@@ -124,14 +126,15 @@ async function load(pid){const[pd,iv,rd]=await Promise.all([getDoc(doc(db,'prope
 async function propView(pid,tab='inv'){
  const{p,exists,inv,rds}=await load(pid);if(!exists)return adminHome();
  cur={pid,p,role:'landlord',reload:()=>propView(pid,tab)};top(p.name,adminHome);
- const mb=await getDocs(col(pid,'members')),tabs=[['inv','Számlák'],['rd','Óraállások'],['set','Beállítások']];let b='';
+ const mb=await getDocs(col(pid,'members')),tabs=[['inv','Számlák'],['rd','Óraállások'],['set','Beállítások'],['arc','Archívum']];let b='';
  if(tab==='inv')b=costCard(p)+`<div class="card"><h3>Új számla feltöltése</h3><label>Megnevezés</label><input id="it" placeholder="pl. Villanyszámla"><label>Hónap</label><input id="im" type="month" value="${month()}"><label>Összeg (Ft, nem kötelező)</label><input id="ia" type="number" inputmode="numeric"><label>Fotó vagy PDF</label><input id="ifl" type="file" accept="image/*,application/pdf"><p id="er" class="bad"></p><button class="pr" data-a="addinv">Feltöltés</button></div>`+invList(inv,1);
  if(tab==='rd')b=readForm(p)+readTable(p,rds);
+ if(tab==='arc')b=await arcView(pid);
  if(tab==='set'){const link=`${location.origin}${location.pathname}?join=${pid}.${p.inviteCode}`;
-  b=`<div class="card"><h3>Adatok</h3><label>Név</label><input id="sn" value="${esc(p.name)}"><label>Cím</label><input id="sa" value="${esc(p.address)}"><label>Albérlő neve</label><input id="st" value="${esc(p.tenant)}"><label>Havi bérleti díj (Ft)</label><input id="sr" type="number" value="${p.rent||0}"><label>Fix költségek (soronként: Név: összeg)</label><textarea id="sf" rows="4">${esc((p.fixed||[]).map(x=>x.n+': '+x.a).join('\n'))}</textarea><label>Mérőórák (soronként: Név, egység)</label><textarea id="sm" rows="4">${esc((p.meters||[]).map(x=>x.n+', '+x.u).join('\n'))}</textarea><p id="er" class="bad"></p><button class="pr" data-a="saveset">Mentés</button></div>
+  b=`<div class="card"><h3>Adatok</h3><label>Név</label><input id="sn" value="${esc(p.name)}"><label>Cím</label><input id="sa" value="${esc(p.address)}"><label>Albérlő neve</label><input id="st" value="${esc(p.tenant)}"><label>Havi bérleti díj (Ft)</label><input id="sr" type="number" value="${p.rent||0}"><label>Fix költségek (soronként: Név: összeg)</label><textarea id="sf" rows="4">${esc((p.fixed||[]).map(x=>x.n+': '+x.a).join('\n'))}</textarea><label>Mérőórák (soronként: Név, egység)</label><textarea id="sm" rows="4">${esc((p.meters||[]).map(x=>x.n+', '+x.u).join('\n'))}</textarea>${(()=>{const d=p.deposit||{};return`<h3>Kaució</h3><label>Összeg (Ft)</label><input id="da" type="number" value="${d.amount||''}"><label>Állapot</label><select id="ds"><option value="">Nincs / nem volt</option><option value="paid"${d.status==='paid'?' selected':''}>Befizetve</option><option value="ret"${d.status==='ret'?' selected':''}>Visszafizetve</option></select><label>Befizetés dátuma</label><input id="dd" type="date" value="${d.paid||''}"><label>Visszafizetés dátuma</label><input id="dr" type="date" value="${d.returned||''}"><label>Megjegyzés (csak te látod)</label><input id="dn" value="${esc(d.note)}">`})()}<p id="er" class="bad"></p><button class="pr" data-a="saveset">Mentés</button></div>
   <div class="card"><h3>Albérlő meghívása</h3><p class="mu">Küldd el ezt a linket az albérlőnek. A linkkel regisztrálva látja a számlákat és be tudja küldeni az óraállást.</p><div class="link">${esc(link)}</div><div class="row"><button data-a="copy" data-l="${esc(link)}">Másolás</button><button data-a="share" data-l="${esc(link)}">Megosztás</button><button data-a="newcode">Új kód</button></div>
   <p class="mu">Csatlakozott: ${mb.docs.length?mb.docs.map(d=>`${esc(d.data().email)} <button class="bad" data-a="delmem" data-id="${d.id}">Eltávolít</button>`).join('<br>'):'még senki'}</p></div>
-  <button class="bad" data-a="delp">Albérlet törlése</button>`}
+  <button data-a="swap">Albérlő csere</button> <button class="bad" data-a="delp">Albérlet törlése</button>`}
  show(`<div class="tabs">${tabs.map(([k,l])=>`<button class="${k===tab?'on':''}" data-a="tab" data-t="${k}">${l}</button>`).join('')}</div>`+b)}
 act.tab=d=>propView(cur.pid,d.t);
 act.addinv=async(d,b)=>{try{b.disabled=true;const f=$('#ifl').files[0],data=f?await fileData(f):null;
@@ -141,7 +144,7 @@ act.delinv=async d=>{if(!confirm('Biztosan törlöd a számlát?'))return;await 
 act.saveset=async()=>{const lines=t=>v(t).split('\n').map(s=>s.trim()).filter(Boolean);
  const fixed=lines('sf').map(l=>{const i=l.lastIndexOf(':');return{n:l.slice(0,i).trim(),a:Number(l.slice(i+1).replace(/[^\d.-]/g,''))||0}}).filter(x=>x.n);
  const meters=lines('sm').map(l=>{const[n,...u]=l.split(',');return{n:n.trim(),u:u.join(',').trim()}}).filter(x=>x.n);
- try{await updateDoc(doc(db,'properties',cur.pid),{name:v('sn').trim()||'Albérlet',address:v('sa').trim(),tenant:v('st').trim(),rent:Number(v('sr'))||0,fixed,meters});propView(cur.pid,'set')}catch(e){$('#er').textContent=hu(e)}};
+ try{await updateDoc(doc(db,'properties',cur.pid),{name:v('sn').trim()||'Albérlet',address:v('sa').trim(),tenant:v('st').trim(),rent:Number(v('sr'))||0,fixed,meters,deposit:{amount:Number(v('da'))||0,status:v('ds'),paid:v('dd'),returned:v('dr'),note:v('dn').trim()}});propView(cur.pid,'set')}catch(e){$('#er').textContent=hu(e)}};
 act.copy=async d=>{await navigator.clipboard.writeText(d.l);alert('Link kimásolva.')};
 act.share=d=>navigator.share?navigator.share({title:'Albérlet meghívó',url:d.l}):act.copy(d);
 act.newcode=async()=>{if(confirm('Új kódot generálsz. A régi link nem lesz használható új regisztrációra.')){await updateDoc(doc(db,'properties',cur.pid),{inviteCode:rand()});cur.reload()}};
@@ -149,6 +152,33 @@ act.delmem=async d=>{if(!confirm('Eltávolítod az albérlő hozzáférését?')
 act.delp=async()=>{if(!confirm('Az albérlet és minden adata végleg törlődik. Folytatod?'))return;
  for(const c of['invoices','invoiceFiles','readings','members']){const s=await getDocs(col(cur.pid,c));for(const d of s.docs)await deleteDoc(d.ref)}
  await deleteDoc(doc(db,'properties',cur.pid));adminHome()};
+
+async function arcView(pid){
+ const s=await getDocs(col(pid,'archive')),g={};
+ s.docs.forEach(d=>{const x={id:d.id,...d.data()};(g[x.batch]??=[]).push(x)});
+ const keys=Object.keys(g).sort((a,b)=>g[b][0].at-g[a][0].at);
+ if(!keys.length)return'<p class="mu">Még nincs archivált albérlő. A Beállítások fülön az „Albérlő csere" gomb ide teszi a régi adatokat.</p>';
+ return keys.map(k=>{const it=g[k],iv=it.filter(x=>x.kind==='invoice').sort((a,b)=>b.month.localeCompare(a.month)),rd=it.filter(x=>x.kind==='reading').sort((a,b)=>a.month.localeCompare(b.month)),dp=it.find(x=>x.kind==='deposit'),cols=[...new Set(rd.flatMap(r=>Object.keys(r.values||{})))];
+  return`<div class="card"><h3>${esc(k)}</h3>${dp?`<div class="li"><span>Kaució (${dp.status==='paid'?'befizetve':'visszafizetve'})</span><span>${ft(dp.amount)}</span></div>`:''}`
+  +iv.map(i=>`<div class="li"><span>${esc(i.title)} <small>${esc(i.month)}</small></span>${i.hasFile?`<button data-a="view" data-arc="1" data-id="${i.id}" data-t="${esc(i.title)}">Megnyitás</button>`:''}</div>`).join('')
+  +(rd.length?`<div style="overflow-x:auto;margin-top:8px"><table><tr><th>Hónap</th>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rd.map(r=>`<tr><td>${esc(r.month)}</td>${cols.map(c=>`<td>${r.values?.[c]??'–'}</td>`).join('')}</tr>`).join('')}</table></div>`:'')+'</div>'}).join('')}
+act.swap=async(d,b)=>{const p=cur.p,pid=cur.pid;
+ const lbl=prompt('Az archívum neve (a régi albérlő adatai ide kerülnek):',`${p.tenant||'Régi albérlő'} (${new Date().toLocaleDateString('sv')}-ig)`);if(!lbl)return;
+ if(!confirm('A számlák, óraállások és a kaució adatai az Archívumba kerülnek, a régi albérlő hozzáférése megszűnik. Folytatod?'))return;
+ b.disabled=true;const at=Date.now();
+ try{
+  const iv=await getDocs(col(pid,'invoices')),rd=await getDocs(col(pid,'readings'));
+  for(const x of iv.docs){const f=await getDoc(doc(db,'properties',pid,'invoiceFiles',x.id)),aid=at+'_'+x.id;
+   await setDoc(doc(db,'properties',pid,'archive',aid),{...x.data(),kind:'invoice',batch:lbl,at});
+   if(f.exists())await setDoc(doc(db,'properties',pid,'archiveFiles',aid),f.data())}
+  for(const x of rd.docs)await setDoc(doc(db,'properties',pid,'archive',at+'_r'+x.id),{...x.data(),kind:'reading',batch:lbl,at});
+  if(p.deposit?.status)await setDoc(doc(db,'properties',pid,'archive',at+'_dep'),{...p.deposit,kind:'deposit',batch:lbl,at});
+  const last=rd.docs.map(x=>x.data()).sort((a,b)=>a.month.localeCompare(b.month)).at(-1);
+  for(const x of iv.docs){await deleteDoc(doc(db,'properties',pid,'invoiceFiles',x.id));await deleteDoc(x.ref)}
+  for(const x of rd.docs)await deleteDoc(x.ref);
+  const mb=await getDocs(col(pid,'members'));for(const x of mb.docs){await deleteDoc(doc(db,'users',x.id));await deleteDoc(x.ref)}
+  await updateDoc(doc(db,'properties',pid),{tenant:'',deposit:{amount:0,status:'',paid:'',returned:'',note:''},inviteCode:rand(),baseline:last?{month:last.month,values:last.values||{}}:(p.baseline||null)});
+  propView(pid,'set')}catch(e){alert(hu(e));b.disabled=false}};
 
 async function tenantHome(pid){
  cur={pid,role:'tenant'};top('Albérletem');
