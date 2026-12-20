@@ -166,7 +166,13 @@ async function arcView(pid){
  return keys.map(k=>{const it=g[k],iv=it.filter(x=>x.kind==='invoice').sort((a,b)=>b.month.localeCompare(a.month)),rd=it.filter(x=>x.kind==='reading').sort((a,b)=>a.month.localeCompare(b.month)),dp=it.find(x=>x.kind==='deposit'),py=it.find(x=>x.kind==='payments'),cols=[...new Set(rd.flatMap(r=>Object.keys(r.values||{})))];
   return`<div class="card"><h3>${esc(k)}</h3>${dp?`<div class="li"><span>Kaució (${dp.status==='paid'?'befizetve':'visszafizetve'})</span><span>${ft(dp.amount)}</span></div>`:''}`
   +(py?py.list.map(x=>`<div class="li"><span>Befizetve ${esc(x.date)}</span><span>${ft(x.amount)}</span></div>`).join(''):'')+iv.map(i=>`<div class="li"><span>${esc(i.title)} <small>${esc(i.month)}</small></span>${i.hasFile?`<button data-a="view" data-arc="1" data-id="${i.id}" data-t="${esc(i.title)}">Megnyitás</button>`:''}</div>`).join('')
-  +(rd.length?`<div style="overflow-x:auto;margin-top:8px"><table><tr><th>Hónap</th>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rd.map(r=>`<tr><td>${esc(r.month)}</td>${cols.map(c=>`<td>${r.values?.[c]??'–'}</td>`).join('')}</tr>`).join('')}</table></div>`:'')+'</div>'}).join('')}
+  +(rd.length?`<div style="overflow-x:auto;margin-top:8px"><table><tr><th>Hónap</th>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rd.map(r=>`<tr><td>${esc(r.month)}</td>${cols.map(c=>`<td>${r.values?.[c]??'–'}</td>`).join('')}</tr>`).join('')}</table></div>`:'')+`<div class="row"><span></span><button class="bad" data-a="delarc" data-k="${esc(k)}">Archívum végleges törlése</button></div></div>`}).join('')}
+act.delarc=async(d,b)=>{
+ if(!confirm(`Véglegesen törlöd ezt az archívumot?\n\n${d.k}\n\nA benne lévő számlák, óraállások, befizetések és a kaució adatai nem állíthatók vissza.`))return;
+ b.disabled=true;
+ try{const s=await getDocs(col(cur.pid,'archive'));
+  for(const x of s.docs){if(x.data().batch!==d.k)continue;if(x.data().kind==='invoice')await deleteDoc(doc(db,'properties',cur.pid,'archiveFiles',x.id));await deleteDoc(x.ref)}
+  cur.reload()}catch(e){alert(hu(e));b.disabled=false}};
 act.swap=async(d,b)=>{const p=cur.p,pid=cur.pid;
  const lbl=prompt('Az archívum neve (a régi albérlő adatai ide kerülnek):',`${p.tenant||'Régi albérlő'} (${new Date().toLocaleDateString('sv')}-ig)`);if(!lbl)return;
  if(!confirm('A számlák, óraállások és a kaució adatai az Archívumba kerülnek, a régi albérlő hozzáférése megszűnik. Folytatod?'))return;
