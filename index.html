@@ -96,6 +96,7 @@ async function adminHome(){
  cur={};top('Albérleteim');
  const s=await getDocs(collection(db,'properties'));
  const ps=await Promise.all(s.docs.map(async d=>{const[r,iv]=await Promise.all([getDocs(col(d.id,'readings')),getDocs(col(d.id,'invoices'))]);return{id:d.id,...d.data(),last:r.docs.map(x=>x.id).sort().at(-1),inv:iv.docs.map(x=>x.data())}}));
+ ps.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'hu',{numeric:true,sensitivity:'base'}));
  const held=ps.filter(p=>p.deposit?.status==='paid').reduce((s,p)=>s+(p.deposit.amount||0),0);
  show((held?`<div class="card"><b>Kézben lévő kaució összesen:</b> ${ft(held)}</div>`:'')+(ps.length?ps.map(p=>`<div class="card" data-a="openp" data-id="${p.id}"><b>${esc(p.name)}</b><div class="mu">${esc(p.tenant||'nincs albérlő megadva')}</div><div>${(p.period||1)===1?`<b>${ft(calc(p,p.inv,month()).t)}</b> <span class="mu">mindösszesen, ${month()}</span>`:`${ft(total(p))} / ${PL[p.period||1]}`}</div>${dueLine(p)}${(p.meters||[]).length?`<div class="mu">Utolsó óraállás: ${p.last||'még nincs'}</div>`:''}${p.deposit?.status==='paid'?`<div class="mu">Kaució: ${ft(p.deposit.amount)}</div>`:''}</div>`).join(''):'<p class="mu">Még nincs albérlet. Vedd fel az elsőt.</p>')+'<button class="pr" data-a="newp">+ Új albérlet</button>');
 }
