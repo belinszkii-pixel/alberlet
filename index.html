@@ -106,7 +106,7 @@ const PL={1:'hó',2:'2 hónap',3:'3 hónap',6:'6 hónap',12:'év'},PT={1:'Havi',
 const addMonths=(s,n)=>{const d=new Date(s+'T12:00'),day=d.getDate();d.setMonth(d.getMonth()+n);if(d.getDate()!==day)d.setDate(0);return d.toLocaleDateString('sv')};
 const dueLine=p=>{if(!p.due)return'';const n=new Date();n.setHours(0,0,0,0);const k=Math.round((new Date(p.due+'T00:00')-n)/864e5);
  return k<0?`<div class="bad"><b>Lejárt a fizetési határidő:</b> ${esc(p.due)} (${-k} napja)</div>`:k<=7?`<div class="am">Esedékes: ${esc(p.due)} (${k?k+' nap múlva':'ma'})</div>`:`<div class="mu">Következő fizetési határidő: ${esc(p.due)}</div>`};
-const payList=p=>(p.payments||[]).length?`<div class="mu" style="margin-top:8px">Befizetések: ${p.payments.slice(-3).reverse().map(x=>esc(x.date)).join(', ')}</div>`:'';
+const payList=p=>(p.payments||[]).length?`<div class="mu" style="margin-top:8px">Befizetések:<br>${p.payments.slice(-3).reverse().map(x=>`${esc(x.date)}: ${ft(x.amount)}`).join('<br>')}</div>`:'';
 const dep=p=>{const d=p.deposit;if(!d||!d.status)return'';return`<div class="li mu" style="margin-top:8px"><span>Kaució (${d.status==='paid'?'befizetve'+(d.paid?': '+d.paid:''):'visszafizetve'+(d.returned?': '+d.returned:'')})</span><span>${ft(d.amount)}</span></div>`};
 let SM='';
 document.onchange=e=>{const b=e.target.closest('[data-c]');if(b&&act[b.dataset.c])act[b.dataset.c](b)};
@@ -146,7 +146,7 @@ async function load(pid){const[pd,iv,rd]=await Promise.all([getDoc(doc(db,'prope
 
 async function propView(pid,tab='inv'){
  const{p,exists,inv,rds}=await load(pid);if(!exists)return adminHome();
- cur={pid,p,role:'landlord',reload:()=>propView(pid,tab)};top(p.name,adminHome);
+ cur={pid,p,inv,role:'landlord',reload:()=>propView(pid,tab)};top(p.name,adminHome);
  const mb=await getDocs(col(pid,'members')),tabs=[['inv','Számlák'],['rd','Óraállások'],['set','Beállítások'],['arc','Archívum']];let b='';
  if(tab==='inv')b=costCard(p)+sumCard(p,inv)+(p.due||(p.payments||[]).length?`<div style="display:flex;gap:8px;margin-bottom:12px">${p.due?'<button class="pr" data-a="paid" style="flex:1">Befizetés rögzítése</button>':''}${(p.payments||[]).length?'<button data-a="unpaid">Utolsó visszavonása</button>':''}</div>`:'')+`<div class="card"><h3>Új számla feltöltése</h3><label>Megnevezés</label><input id="it" placeholder="pl. Villanyszámla"><label>Hónap</label><input id="im" type="month" value="${month()}"><label>Összeg (Ft, nem kötelező)</label><input id="ia" type="number" inputmode="numeric">${(p.fixed||[]).length?`<label>Fix költséget vált ki ebben a hónapban? (csak összeggel együtt)</label><select id="irp"><option value="">Nem, külön számla</option>${p.fixed.map(x=>`<option value="${esc(x.n)}">${esc(x.n)}</option>`).join('')}</select>`:''}<label>Fotó vagy PDF</label><input id="ifl" type="file" accept="image/*,application/pdf"><p id="er" class="bad"></p><button class="pr" data-a="addinv">Feltöltés</button></div>`+invList(inv,1);
  if(tab==='rd')b=(p.meters||[]).length?readForm(p)+readTable(p,rds):'<p class="mu">Ehhez az albérlethez nincs mérőóra megadva. A Beállításokban vehetsz fel.</p>';
@@ -218,7 +218,9 @@ act.paid=async()=>{const p=cur.p,nx=addMonths(p.due,p.period||1);
  if(!confirm(`Rögzíted, hogy a(z) ${p.due} határidejű díjat (${ft(total(p))}) befizették?\nA következő határidő: ${nx}`))return;
  const dt=prompt('Mikor fizették be? (ÉÉÉÉ-HH-NN)',new Date().toLocaleDateString('sv'));if(!dt)return;
  if(!/^\d{4}-\d{2}-\d{2}$/.test(dt.trim())||isNaN(new Date(dt.trim()+'T12:00')))return alert('Hibás dátum. Példa: 2026-12-28');
- try{await updateDoc(doc(db,'properties',cur.pid),{due:nx,payments:[...(p.payments||[]).slice(-23),{date:dt.trim(),due:p.due,amount:total(p)}]});cur.reload()}catch(e){alert(hu(e))}};
+ const d0=dt.trim(),def=(p.period||1)===1?calc(p,cur.inv||[],d0.slice(0,7)).t:total(p),am=prompt('Befizetett összeg (Ft):',def);if(am===null)return;
+ const amount=Number(String(am).replace(/[^\d.-]/g,''));if(am.trim()===''||!(amount>=0))return alert('Hibás összeg.');
+ try{await updateDoc(doc(db,'properties',cur.pid),{due:nx,payments:[...(p.payments||[]).slice(-23),{date:d0,due:p.due,amount}]});cur.reload()}catch(e){alert(hu(e))}};
 
 act.unpaid=async()=>{const p=cur.p,l=(p.payments||[]).at(-1);if(!l)return;
  if(!confirm(`Visszavonod a legutóbbi befizetést (${l.date})?\nA határidő visszaáll erre: ${l.due}`))return;
