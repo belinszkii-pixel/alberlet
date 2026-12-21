@@ -99,7 +99,7 @@ async function adminHome(){
  const ps=await Promise.all(s.docs.map(async d=>{const[r,iv]=await Promise.all([getDocs(col(d.id,'readings')),getDocs(col(d.id,'invoices'))]);return{id:d.id,...d.data(),last:r.docs.map(x=>x.id).sort().at(-1),inv:iv.docs.map(x=>x.data())}}));
  ps.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'hu',{numeric:true,sensitivity:'base'}));
  const held=ps.filter(p=>p.deposit?.status==='paid').reduce((s,p)=>s+(p.deposit.amount||0),0);
- show((held?`<div class="card"><b>Kézben lévő kaució összesen:</b> ${ft(held)}</div>`:'')+(ps.length?ps.map(p=>`<div class="card" data-a="openp" data-id="${p.id}"><b>${esc(p.name)}</b><div class="mu">${esc(p.tenant||'nincs albérlő megadva')}</div><div>${(p.period||1)===1?`<b>${ft(calc(p,p.inv,month()).t)}</b> <span class="mu">mindösszesen, ${month()}</span>`:`${ft(total(p))} / ${PL[p.period||1]}`}</div>${dueLine(p)}${(p.meters||[]).length?`<div class="mu">Utolsó óraállás: ${p.last||'még nincs'}</div>`:''}${p.deposit?.status==='paid'?`<div class="mu">Kaució: ${ft(p.deposit.amount)}</div>`:''}</div>`).join(''):'<p class="mu">Még nincs albérlet. Vedd fel az elsőt.</p>')+'<button class="pr" data-a="newp">+ Új albérlet</button>');
+ show((held?`<div class="card"><b>Kézben lévő kaució összesen:</b> ${ft(held)}</div>`:'')+(ps.length?ps.map(p=>`<div class="card" data-a="openp" data-id="${p.id}"><b>${esc(p.name)}</b><div class="mu">${esc(p.tenant||'nincs albérlő megadva')}</div><div>${(p.period||1)===1?`<b>${ft(calc(p,p.inv,month()).t)}</b> <span class="mu">mindösszesen, ${month()}</span>`:`${ft(total(p))} / ${PL[p.period||1]}`}</div>${dueLine(p)}${(p.meters||[]).length?`<div class="mu">Utolsó óraállás: ${p.last||'még nincs'}</div>`:''}${p.deposit?.status==='paid'?`<div class="mu">Kaució: ${ft(p.deposit.amount)}</div>`:''}</div>`).join(''):'<p class="mu">Még nincs albérlet. Vedd fel az elsőt.</p>')+'<button class="pr" data-a="newp">+ Új albérlet</button><button data-a="backup" style="width:100%;margin-top:12px">Mentés letöltése (ZIP)</button><p id="bs" class="mu"></p>');
 }
 act.openp=d=>propView(d.id);
 act.newp=async()=>{const r=await addDoc(collection(db,'properties'),{name:'Új albérlet',address:'',tenant:'',rent:0,fixed:[],meters:[{n:'Villany',u:'kWh'},{n:'Víz',u:'m³'},{n:'Gáz',u:'m³'}],inviteCode:rand()});propView(r.id,'set')};
@@ -258,6 +258,58 @@ act.adddoc=async(d,b)=>{const fs=[...$('#df').files];if(!fs.length)return $('#er
 act.sharedoc=async d=>{try{await updateDoc(doc(db,'properties',cur.pid,'documents',d.id),{shared:!d.s});docsView(cur.pid)}catch(e){alert(hu(e))}};
 act.deldoc=async d=>{if(!confirm('Biztosan törlöd ezt a dokumentumot?'))return;
  try{for(let i=0;i<(Number(d.n)||1);i++)await deleteDoc(doc(db,'properties',cur.pid,'documentFiles',d.id+'_'+i));await deleteDoc(doc(db,'properties',cur.pid,'documents',d.id));docsView(cur.pid)}catch(e){alert(hu(e))}};
+
+function zipStore(files){
+ const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+ const T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+ const crc=d=>{let c=~0;for(let i=0;i<d.length;i++)c=T[(c^d[i])&255]^(c>>>8);return ~c>>>0};
+ for(const f of files){const nm=enc.encode(f.name),c=crc(f.data),sz=f.data.length;
+  const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(12,0x21,true);lh.setUint32(14,c,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nm.length,true);
+  parts.push(lh,nm,f.data);
+  const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(14,0x21,true);ch.setUint32(16,c,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
+  cd.push(ch,nm);off+=30+nm.length+sz}
+ const cds=cd.reduce((s,x)=>s+x.byteLength,0),end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cds,true);end.setUint32(16,off,true);
+ return new Blob([...parts,...cd,end],{type:'application/zip'})}
+const safe=s=>String(s||'').replace(/[\\/:*?"<>|\r\n]+/g,'_').trim().slice(0,60)||'nev';
+const csvf=rows=>'\uFEFF'+rows.map(r=>r.map(c=>'"'+String(c??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
+const depTxt=d=>d&&d.status?`${d.amount} Ft, ${d.status==='paid'?'befizetve':'visszafizetve'} (befizetés: ${d.paid||''}, visszafizetés: ${d.returned||''}) ${d.note||''}`:'nincs';
+act.backup=async(d,b)=>{const st=t=>{const e=$('#bs');if(e)e.textContent=t};b.disabled=true;
+ try{
+  const F=[],used=new Set(),enc=new TextEncoder();
+  const add=(path,data)=>{let q=path,n=2;while(used.has(q)){q=path.replace(/(\.[^./]+)?$/,'_'+n+'$1');n++}used.add(q);F.push({name:q,data:typeof data==='string'?enc.encode(data):data})};
+  const bin=async du=>{const bl=await(await fetch(du)).blob();return{d:new Uint8Array(await bl.arrayBuffer()),x:bl.type==='application/pdf'?'pdf':bl.type==='image/png'?'png':'jpg'}};
+  const ps=(await getDocs(collection(db,'properties'))).docs.map(x=>({id:x.id,...x.data()})).sort((a,b)=>String(a.name).localeCompare(String(b.name),'hu',{numeric:true}));
+  const raw={exported:new Date().toISOString(),properties:[]};let k=0;
+  for(const p of ps){k++;st(`Mentés folyamatban: ${p.name} (${k}/${ps.length})…`);
+   const pid=p.id,base=safe(p.name)+'/',meters=(p.meters||[]).map(m=>m.n),G=async c=>(await getDocs(col(pid,c))).docs.map(x=>({id:x.id,...x.data()}));
+   const one=async(c,id)=>{const s=await getDoc(doc(db,'properties',pid,c,id));return s.exists()?bin(s.data().data):null};
+   const many=async(c,id,n)=>{let du='';for(let i=0;i<n;i++){const s=await getDoc(doc(db,'properties',pid,c,id+'_'+i));if(!s.exists())return null;du+=s.data().data}return bin(du)};
+   const[inv,rd,dc,ar]=await Promise.all([G('invoices'),G('readings'),G('documents'),G('archive')]);
+   raw.properties.push({property:p,invoices:inv,readings:rd,documents:dc,archive:ar});
+   const dump=async(dir,invs,rds,dcs,ic,dcol)=>{
+    const rows=[['Hónap','Megnevezés','Összeg (Ft)','Kiváltott fix tétel','Fájl']];
+    for(const i of [...invs].sort((a,b)=>a.month.localeCompare(b.month))){let fn='';
+     if(i.hasFile){const f=await one(ic,i.id);if(f){fn=`szamlak/${i.month}_${safe(i.title)}.${f.x}`;add(dir+fn,f.d)}}
+     rows.push([i.month,i.title,i.amount||'',i.replaces||'',fn])}
+    add(dir+'szamlak.csv',csvf(rows));
+    const cols=[...new Set([...meters,...rds.flatMap(r=>Object.keys(r.values||{}))])];
+    add(dir+'oraallasok.csv',csvf([['Hónap',...cols,'Megjegyzés'],...[...rds].sort((a,b)=>a.month.localeCompare(b.month)).map(r=>[r.month,...cols.map(c=>r.values?.[c]??''),r.note||''])]));
+    for(const x of dcs){const f=await many(dcol,x.id,x.chunks||1);if(f)add(`${dir}dokumentumok/${safe(x.dk||x.kind||'Egyéb')}/${safe(x.title)}.${f.x}`,f.d)}};
+   add(base+'adatok.txt',[`Albérlet: ${p.name}`,`Cím: ${p.address||''}`,`Albérlő: ${p.tenant||''}`,`Fizetési időszak: ${PL[p.period||1]}`,`Bérleti díj: ${rentNow(p)} Ft`,'Fix költségek:',...fixNow(p).map(x=>`  ${x.n}: ${x.a} Ft`),`Következő fizetési határidő: ${p.due||''}`,'Kaució: '+depTxt(p.deposit),'Mérőórák: '+(p.meters||[]).map(m=>`${m.n} (${m.u})`).join(', '),'','Költségváltozások:',...(p.hist||[]).map(x=>`  ${x.n==='@rent'?'Bérleti díj':x.n}: ${x.from}-tól ${x.a} Ft`)].join('\r\n'));
+   add(base+'befizetesek.csv',csvf([['Dátum','Határidő','Összeg (Ft)'],...(p.payments||[]).map(x=>[x.date,x.due,x.amount])]));
+   await dump(base,inv,rd,dc.map(x=>x.batch?{...x,dk:'Régi albérlő - '+x.batch}:x),'invoiceFiles','documentFiles');
+   const gb={};ar.forEach(x=>(gb[x.batch]??=[]).push(x));
+   for(const[lbl,it] of Object.entries(gb)){const dir=`${base}archivum/${safe(lbl)}/`,dp=it.find(x=>x.kind==='deposit'),py=it.find(x=>x.kind==='payments');
+    await dump(dir,it.filter(x=>x.kind==='invoice'),it.filter(x=>x.kind==='reading'),it.filter(x=>x.kind==='document'),'archiveFiles','archiveFiles');
+    add(dir+'adatok.txt',[`Archívum: ${lbl}`,'Kaució: '+depTxt(dp)].join('\r\n'));
+    if(py)add(dir+'befizetesek.csv',csvf([['Dátum','Határidő','Összeg (Ft)'],...py.list.map(x=>[x.date,x.due,x.amount])]))}}
+  add('nyers-adatok.json',JSON.stringify(raw,null,1));
+  add('OLVASSEL.txt',['Albérlet nyilvántartó – biztonsági mentés','Készült: '+new Date().toLocaleString('hu-HU'),'','Albérletenként egy mappa: adatok.txt, szamlak.csv, oraallasok.csv, befizetesek.csv, a szamlak és dokumentumok mappa az eredeti fájlokkal, az archivum mappa a régi albérlők adataival.','A CSV fájlok Excelben megnyithatók (pontosvesszővel tagolt, UTF-8).','A nyers-adatok.json az összes adatot géppel olvasható formában tartalmazza (fájltartalom nélkül).','Az app ezt a mentést nem tudja automatikusan visszatölteni.'].join('\r\n'));
+  st('ZIP összeállítása…');
+  const blob=zipStore(F),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`alberlet-mentes-${new Date().toLocaleDateString('sv')}.zip`;document.body.append(a);a.click();a.remove();
+  st(`Kész: ${F.length} fájl, ${(blob.size/1048576).toFixed(1)} MB. A letöltött fájlt a böngésző letöltései között találod.`)
+ }catch(e){st('Hiba: '+hu(e))}b.disabled=false};
 
 async function tenantHome(pid){
  cur={pid,role:'tenant'};top('Albérletem');
